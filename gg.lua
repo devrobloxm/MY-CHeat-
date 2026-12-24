@@ -147,6 +147,24 @@ local Config = {
     UIEnabled = true,
     AutoSave = true,
 
+        -- ===== Silent Aim =====
+    SilentAimEnabled = false,
+    SilentAimKey = Enum.KeyCode.RightAlt,
+    SilentAimTeamCheck = false,
+    SilentAimVisibleCheck = false,
+    SilentAimTargetPart = "HumanoidRootPart",
+    SilentAimMethod = "Raycast",
+    SilentAimFOV = 130,
+    SilentAimShowFOV = false,
+    SilentAimFOVColor = Color3.fromRGB(54, 57, 241),
+    SilentAimShowTarget = false,
+    SilentAimTargetColor = Color3.fromRGB(54, 57, 241),
+    SilentAimPrediction = false,
+    SilentAimPredictionAmount = 0.165,
+    SilentAimHitChance = 100,
+    SilentAimTargetNPCs = true,
+    
+
     AimbotEnabled = false,
     AimbotKey = Enum.UserInputType.MouseButton2,
     AimbotBone = "Head",
