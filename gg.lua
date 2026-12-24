@@ -3646,6 +3646,292 @@ end
 if genv then
     genv.ProjectDeltaUnload = UnloadScript
 end
+-- ============================================================
+-- ===== SILENT AIM LOGIC =====
+-- ============================================================
+local SilentAim = {}
+SilentAim.mouse_box = Drawing and Drawing.new("Square")
+SilentAim.fov_circle = Drawing and Drawing.new("Circle")
+SilentAim.cachedTarget = nil
+SilentAim.cachedTargetTime = 0
+
+if SilentAim.mouse_box then
+    SilentAim.mouse_box.Visible = false
+    SilentAim.mouse_box.ZIndex = 999
+    SilentAim.mouse_box.Color = Config.SilentAimTargetColor
+    SilentAim.mouse_box.Thickness = 20
+    SilentAim.mouse_box.Size = Vector2.new(20, 20)
+    SilentAim.mouse_box.Filled = true
+    TrackDrawing(SilentAim.mouse_box)
+end
+
+if SilentAim.fov_circle then
+    SilentAim.fov_circle.Thickness = 1
+    SilentAim.fov_circle.NumSides = 100
+    SilentAim.fov_circle.Radius = Config.SilentAimFOV
+    SilentAim.fov_circle.Filled = false
+    SilentAim.fov_circle.Visible = false
+    SilentAim.fov_circle.ZIndex = 999
+    SilentAim.fov_circle.Transparency = 1
+    SilentAim.fov_circle.Color = Config.SilentAimFOVColor
+    TrackDrawing(SilentAim.fov_circle)
+end
+
+SilentAim.ValidTargetParts = { "Head", "HumanoidRootPart" }
+
+function SilentAim.CalculateChance(percentage)
+    percentage = math.floor(percentage)
+    return math.random() <= percentage / 100
+end
+
+function SilentAim.GetMousePosition()
+    return UserInputService:GetMouseLocation()
+end
+
+function SilentAim.IsPlayerVisible(player)
+    local pc = player.Character
+    local lpc = LocalPlayer.Character
+    if not (pc and lpc) then return false end
+    local root = pc:FindFirstChild(Config.SilentAimTargetPart) or pc:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.FilterDescendantsInstances = { lpc, pc, Camera }
+    rayParams.IgnoreWater = true
+    local hit = Workspace:Raycast(Camera.CFrame.Position, root.Position - Camera.CFrame.Position, rayParams)
+    return hit == nil or hit.Instance == root or hit.Instance:IsDescendantOf(pc)
+end
+
+function SilentAim.GetClosestPlayer()
+    local closest = nil
+    local closestDist = nil
+    local mousePos = SilentAim.GetMousePosition()
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local skip = false
+            if Config.SilentAimTeamCheck and player.Team == LocalPlayer.Team then skip = true end
+            if not skip then
+                local char = player.Character
+                if char then
+                    if Config.SilentAimVisibleCheck and not SilentAim.IsPlayerVisible(player) then
+                        skip = true
+                    end
+                    if not skip then
+                        local root = char:FindFirstChild("HumanoidRootPart")
+                        local hum = char:FindFirstChildOfClass("Humanoid")
+                        if root and hum and hum.Health > 0 then
+                            local sPos, onScreen = Camera:WorldToViewportPoint(root.Position)
+                            if onScreen then
+                                local dist = (mousePos - Vector2.new(sPos.X, sPos.Y)).Magnitude
+                                if dist <= (closestDist or Config.SilentAimFOV or 2000) then
+                                    if Config.SilentAimTargetPart == "Random" then
+                                        closest = char[SilentAim.ValidTargetParts[math.random(1, #SilentAim.ValidTargetParts)]]
+                                    else
+                                        closest = char[Config.SilentAimTargetPart]
+                                    end
+                                    closestDist = dist
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if Config.SilentAimTargetNPCs then
+        for npc, _ in pairs(trackedNPCs) do
+            if npc and npc.Parent and npc:IsA("Model") then
+                local hum = npc:FindFirstChildOfClass("Humanoid")
+                local isVendor = npc:GetAttribute("Interaction") ~= nil or npc:FindFirstChild("faceTarget") ~= nil
+                if hum and hum.Health > 0 and not isVendor then
+                    local root = npc:FindFirstChild(Config.SilentAimTargetPart) or npc:FindFirstChild("Head") or npc:FindFirstChild("HumanoidRootPart") or npc.PrimaryPart
+                    if root and root:IsA("BasePart") then
+                        local sPos, onScreen = Camera:WorldToViewportPoint(root.Position)
+                        if onScreen then
+                            local dist = (mousePos - Vector2.new(sPos.X, sPos.Y)).Magnitude
+                            if dist <= (closestDist or Config.SilentAimFOV or 2000) then
+                                closest = root
+                                closestDist = dist
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return closest
+end
+
+function SilentAim.GetClosestPlayerCached()
+    local now = tick()
+    if now - SilentAim.cachedTargetTime < 0.05 and SilentAim.cachedTarget then
+        return SilentAim.cachedTarget
+    end
+    SilentAim.cachedTargetTime = now
+    SilentAim.cachedTarget = SilentAim.GetClosestPlayer()
+    return SilentAim.cachedTarget
+end
+
+function SilentAim.GetDirection(origin, position)
+    return (position - origin).Unit * 1000
+end
+
+function SilentAim.ValidateArguments(args, method)
+    local required = method.ArgCountRequired
+    if #args < required then return false end
+    local matches = 0
+    for pos, arg in pairs(args) do
+        if typeof(arg) == method.Args[pos] then
+            matches = matches + 1
+        end
+    end
+    return matches >= required
+end
+
+SilentAim.ExpectedArguments = {
+    FindPartOnRayWithIgnoreList = { ArgCountRequired = 3, Args = { "Instance", "Ray", "table", "boolean", "boolean" } },
+    FindPartOnRayWithWhitelist = { ArgCountRequired = 3, Args = { "Instance", "Ray", "table", "boolean" } },
+    FindPartOnRay = { ArgCountRequired = 2, Args = { "Instance", "Ray", "Instance", "boolean", "boolean" } },
+    Raycast = { ArgCountRequired = 3, Args = { "Instance", "Vector3", "Vector3", "RaycastParams" } },
+}
+
+if hookmetamethod and newcclosure and checkcaller then
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
+        if checkcaller() then
+            return oldNamecall(...)
+        end
+        if not Config.SilentAimEnabled then
+            return oldNamecall(...)
+        end
+        local method = getnamecallmethod()
+        if method ~= "FindPartOnRayWithIgnoreList"
+           and method ~= "FindPartOnRayWithWhitelist"
+           and method ~= "FindPartOnRay"
+           and method ~= "findPartOnRay"
+           and method ~= "Raycast" then
+            return oldNamecall(...)
+        end
+        local args = { ... }
+        local self = args[1]
+        if self ~= Workspace then
+            return oldNamecall(...)
+        end
+        if not SilentAim.CalculateChance(Config.SilentAimHitChance) then
+            return oldNamecall(...)
+        end
+        local hitPart = SilentAim.GetClosestPlayerCached()
+        if not hitPart then
+            return oldNamecall(...)
+        end
+
+        if method == "FindPartOnRayWithIgnoreList" and Config.SilentAimMethod == method then
+            if SilentAim.ValidateArguments(args, SilentAim.ExpectedArguments.FindPartOnRayWithIgnoreList) then
+                local ray = args[2]
+                args[2] = Ray.new(ray.Origin, SilentAim.GetDirection(ray.Origin, hitPart.Position))
+                return oldNamecall(unpack(args))
+            end
+        elseif method == "FindPartOnRayWithWhitelist" and Config.SilentAimMethod == method then
+            if SilentAim.ValidateArguments(args, SilentAim.ExpectedArguments.FindPartOnRayWithWhitelist) then
+                local ray = args[2]
+                args[2] = Ray.new(ray.Origin, SilentAim.GetDirection(ray.Origin, hitPart.Position))
+                return oldNamecall(unpack(args))
+            end
+        elseif (method == "FindPartOnRay" or method == "findPartOnRay") and Config.SilentAimMethod:lower() == method:lower() then
+            if SilentAim.ValidateArguments(args, SilentAim.ExpectedArguments.FindPartOnRay) then
+                local ray = args[2]
+                args[2] = Ray.new(ray.Origin, SilentAim.GetDirection(ray.Origin, hitPart.Position))
+                return oldNamecall(unpack(args))
+            end
+        elseif method == "Raycast" and Config.SilentAimMethod == method then
+            if SilentAim.ValidateArguments(args, SilentAim.ExpectedArguments.Raycast) then
+                local origin = args[2]
+                args[3] = SilentAim.GetDirection(origin, hitPart.Position)
+                return oldNamecall(unpack(args))
+            end
+        end
+        return oldNamecall(...)
+    end))
+    hookedFunctions["SilentAim_Namecall"] = oldNamecall
+
+    local oldIndex
+    oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, index)
+        if checkcaller() then
+            return oldIndex(self, index)
+        end
+        if not Config.SilentAimEnabled or Config.SilentAimMethod ~= "Mouse.Hit/Target" then
+            return oldIndex(self, index)
+        end
+        if self ~= Mouse then
+            return oldIndex(self, index)
+        end
+        local hitPart = SilentAim.GetClosestPlayerCached()
+        if not hitPart then
+            return oldIndex(self, index)
+        end
+        if index == "Target" or index == "target" then
+            return hitPart
+        elseif index == "Hit" or index == "hit" then
+            if Config.SilentAimPrediction then
+                return hitPart.CFrame + (hitPart.Velocity * Config.SilentAimPredictionAmount)
+            end
+            return hitPart.CFrame
+        elseif index == "UnitRay" then
+            return Ray.new(self.Origin, (self.Hit - self.Origin).Unit)
+        end
+        return oldIndex(self, index)
+    end))
+    hookedFunctions["SilentAim_Index"] = oldIndex
+end
+
+TrackConnection(RunService.RenderStepped:Connect(function()
+    if not isRunning then return end
+
+    if SilentAim.fov_circle then
+        if Config.SilentAimShowFOV and Config.SilentAimEnabled then
+            SilentAim.fov_circle.Visible = true
+            SilentAim.fov_circle.Color = Config.SilentAimFOVColor
+            SilentAim.fov_circle.Position = SilentAim.GetMousePosition()
+            SilentAim.fov_circle.Radius = Config.SilentAimFOV
+        else
+            SilentAim.fov_circle.Visible = false
+        end
+    end
+
+    if SilentAim.mouse_box then
+        if Config.SilentAimShowTarget and Config.SilentAimEnabled then
+            local hitPart = SilentAim.GetClosestPlayerCached()
+            if hitPart then
+                local parent = hitPart.Parent
+                local root = parent and (parent.PrimaryPart or parent:FindFirstChild("HumanoidRootPart")) or hitPart
+                local v3, onScreen = Camera:WorldToViewportPoint(root.Position)
+                SilentAim.mouse_box.Visible = onScreen
+                SilentAim.mouse_box.Color = Config.SilentAimTargetColor
+                SilentAim.mouse_box.Position = Vector2.new(v3.X, v3.Y)
+            else
+                SilentAim.mouse_box.Visible = false
+            end
+        else
+            SilentAim.mouse_box.Visible = false
+        end
+    end
+end))
+
+TrackConnection(UserInputService.InputBegan:Connect(function(input, gpe)
+    if gpe then return end
+    if input.KeyCode == Config.SilentAimKey then
+        Config.SilentAimEnabled = not Config.SilentAimEnabled
+        if uiUpdateCallbacks["SilentAimEnabled"] then
+            uiUpdateCallbacks["SilentAimEnabled"](Config.SilentAimEnabled)
+        end
+        TriggerAutoSave()
+        Notify("Silent Aim", Config.SilentAimEnabled and "Enabled" or "Disabled")
+    end
+end))
+
 
 pcall(function()
     if isfile and (isfile(CONFIG_FILE) or isfile(LEGACY_CONFIG_FILE)) then
