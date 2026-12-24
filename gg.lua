@@ -2802,6 +2802,8 @@ local function AddSlider(parentSection, labelText, configKey, min, max, suffix, 
     local thumbCorner = Instance.new("UICorner", thumb)
     thumbCorner.CornerRadius = UDim.new(0, 1)
 
+   
+
     local isDragging = false
     local function Update(inputX)
         local ratio = math.clamp((inputX - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
@@ -2820,10 +2822,13 @@ local function AddSlider(parentSection, labelText, configKey, min, max, suffix, 
             isDragging = true
             Update(input.Position.X)
             input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then isDragging = false end
+                if input.UserInputState == Enum.UserInputState.End then
+                    isDragging = false
+                end
             end)
         end
     end)
+
     UserInputService.InputChanged:Connect(function(input)
         if isDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             Update(input.Position.X)
@@ -2835,6 +2840,8 @@ local function AddSlider(parentSection, labelText, configKey, min, max, suffix, 
         fill.Size = UDim2.new(ratio, 0, 1, 0)
         valLbl.Text = tostring(newVal) .. suf
     end
+
+    return Update
 end
 
 local function AddDropdown(parentSection, labelText, configKey, options, callback)
