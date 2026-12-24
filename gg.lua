@@ -3700,8 +3700,7 @@ SilentAim.ValidTargetParts = { "Head", "HumanoidRootPart" }
 
 function SilentAim.CalculateChance(percentage)
     percentage = math.floor(percentage)
-    local rng = Random.new()
-    local chance = math.floor(rng:NextNumber(0, 1) * 100) / 100
+    local chance = math.random()
     return chance <= percentage / 100
 end
 
