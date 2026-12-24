@@ -3172,6 +3172,48 @@ do
         Config.AimbotPrediction = v
     end)
 
+    local silentAimBox = CreateSection(col2, "Silent Aim")
+    AddToggle(silentAimBox, "Enable Silent Aim", "SilentAimEnabled", function(v)
+        Notify("Silent Aim", v and "Enabled" or "Disabled")
+    end)
+    AddKeybind(silentAimBox, "Silent Aim Key", "SilentAimKey", function(k)
+        Config.SilentAimKey = k
+        Notify("Hotkey", "Silent Aim key set to [" .. k.Name .. "]")
+    end)
+    AddDropdown(silentAimBox, "Target Part", "SilentAimTargetPart", {"Head", "HumanoidRootPart", "Random"}, function(v)
+        Config.SilentAimTargetPart = v
+    end)
+    AddDropdown(silentAimBox, "Aim Method", "SilentAimMethod", {"Raycast", "FindPartOnRay", "FindPartOnRayWithIgnoreList", "FindPartOnRayWithWhitelist", "Mouse.Hit/Target"}, function(v)
+        Config.SilentAimMethod = v
+    end)
+    AddSlider(silentAimBox, "Silent Aim FOV", "SilentAimFOV", 30, 400, " px", 0, function(v)
+        Config.SilentAimFOV = v
+    end)
+    AddSlider(silentAimBox, "Hit Chance", "SilentAimHitChance", 0, 100, "%", 0, function(v)
+        Config.SilentAimHitChance = v
+    end)
+    AddToggle(silentAimBox, "Team Check", "SilentAimTeamCheck", function(v)
+        Config.SilentAimTeamCheck = v
+    end)
+    AddToggle(silentAimBox, "Visibility Check", "SilentAimVisibleCheck", function(v)
+        Config.SilentAimVisibleCheck = v
+    end)
+    AddToggle(silentAimBox, "Target NPCs", "SilentAimTargetNPCs", function(v)
+        Config.SilentAimTargetNPCs = v
+    end)
+    AddToggle(silentAimBox, "Show FOV", "SilentAimShowFOV", function(v)
+        Config.SilentAimShowFOV = v
+    end)
+    AddToggle(silentAimBox, "Show Target", "SilentAimShowTarget", function(v)
+        Config.SilentAimShowTarget = v
+    end)
+    AddToggle(silentAimBox, "Prediction", "SilentAimPrediction", function(v)
+        Config.SilentAimPrediction = v
+    end)
+    AddSlider(silentAimBox, "Prediction Amount", "SilentAimPredictionAmount", 0.0, 1.0, "", 3, function(v)
+        Config.SilentAimPredictionAmount = v
+    end)
+
     local gunBox = CreateSection(col2, "Gun Mods")
     AddToggle(gunBox, "No Recoil", "NoRecoil", function(v)
         Config.NoRecoil = v
@@ -3627,7 +3669,9 @@ UnloadScript = function()
 
     for origFn, oldClosure in pairs(hookedFunctions) do
         pcall(function()
-            if hookfunction and origFn and oldClosure then
+            if type(origFn) == "string" and type(oldClosure) == "function" then
+                oldClosure()
+            elseif hookfunction and origFn and oldClosure then
                 hookfunction(origFn, oldClosure)
             end
         end)
@@ -3680,8 +3724,23 @@ end
 SilentAim.ValidTargetParts = { "Head", "HumanoidRootPart" }
 
 function SilentAim.CalculateChance(percentage)
-    percentage = math.floor(percentage)
+    percentage = math.clamp(math.floor(tonumber(percentage) or 0), 0, 100)
     return math.random() <= percentage / 100
+end
+
+function SilentAim.GetTargetPart(character)
+    if not character or not character.Parent then return nil end
+    local targetName = Config.SilentAimTargetPart
+    if targetName == "Random" then
+        targetName = SilentAim.ValidTargetParts[math.random(1, #SilentAim.ValidTargetParts)]
+    end
+    local part = character:FindFirstChild(targetName)
+    if part and part:IsA("BasePart") then
+        return part
+    end
+    return character:FindFirstChild("HumanoidRootPart")
+        or character:FindFirstChild("Head")
+        or character.PrimaryPart
 end
 
 function SilentAim.GetMousePosition()
@@ -3725,12 +3784,11 @@ function SilentAim.GetClosestPlayer()
                             if onScreen then
                                 local dist = (mousePos - Vector2.new(sPos.X, sPos.Y)).Magnitude
                                 if dist <= (closestDist or Config.SilentAimFOV or 2000) then
-                                    if Config.SilentAimTargetPart == "Random" then
-                                        closest = char[SilentAim.ValidTargetParts[math.random(1, #SilentAim.ValidTargetParts)]]
-                                    else
-                                        closest = char[Config.SilentAimTargetPart]
+                                    local targetPart = SilentAim.GetTargetPart(char)
+                                    if targetPart then
+                                        closest = targetPart
+                                        closestDist = dist
                                     end
-                                    closestDist = dist
                                 end
                             end
                         end
@@ -3767,7 +3825,10 @@ end
 
 function SilentAim.GetClosestPlayerCached()
     local now = tick()
-    if now - SilentAim.cachedTargetTime < 0.05 and SilentAim.cachedTarget then
+    if now - SilentAim.cachedTargetTime < 0.05
+        and SilentAim.cachedTarget
+        and SilentAim.cachedTarget.Parent
+    then
         return SilentAim.cachedTarget
     end
     SilentAim.cachedTargetTime = now
@@ -3776,7 +3837,12 @@ function SilentAim.GetClosestPlayerCached()
 end
 
 function SilentAim.GetDirection(origin, position)
-    return (position - origin).Unit * 1000
+    local direction = position - origin
+    local distance = direction.Magnitude
+    if distance < 0.001 then
+        return direction
+    end
+    return direction.Unit * 1000
 end
 
 function SilentAim.ValidateArguments(args, method)
@@ -3855,7 +3921,11 @@ if hookmetamethod and newcclosure and checkcaller then
         end
         return oldNamecall(...)
     end))
-    hookedFunctions["SilentAim_Namecall"] = oldNamecall
+    hookedFunctions["SilentAim_Namecall"] = function()
+        if hookmetamethod then
+            pcall(hookmetamethod, game, "__namecall", oldNamecall)
+        end
+    end
 
     local oldIndex
     oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, index)
@@ -3880,11 +3950,15 @@ if hookmetamethod and newcclosure and checkcaller then
             end
             return hitPart.CFrame
         elseif index == "UnitRay" then
-            return Ray.new(self.Origin, (self.Hit - self.Origin).Unit)
+            return Ray.new(Camera.CFrame.Position, (hitPart.Position - Camera.CFrame.Position).Unit)
         end
         return oldIndex(self, index)
     end))
-    hookedFunctions["SilentAim_Index"] = oldIndex
+    hookedFunctions["SilentAim_Index"] = function()
+        if hookmetamethod then
+            pcall(hookmetamethod, game, "__index", oldIndex)
+        end
+    end
 end
 
 TrackConnection(RunService.RenderStepped:Connect(function()
